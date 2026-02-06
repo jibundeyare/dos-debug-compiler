@@ -1,0 +1,5 @@
+/floppy/*
+!floppy/.gitignore
+
+/floppy.img
+

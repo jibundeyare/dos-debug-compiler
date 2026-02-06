@@ -1,0 +1,6 @@
+' shared variables
+sharedErr = 0
+sharedErl = 0
+sharedErdev = 0
+sharedErdev$ = ""
+

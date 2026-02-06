@@ -1,0 +1,273 @@
+' Include
+'
+' This script is a standalone script to preprocess include instructions.
+
+' This library contains useful variables and functions
+
+' shared variables
+sharedErr = 0
+sharedErl = 0
+sharedErdev = 0
+sharedErdev$ = ""
+
+sub parseCliArgs(argv() as string, argc)
+	' @warning the environment variable name must be uppercase
+	args$ = ltrim$(rtrim$(environ$("ARGS")))
+
+	' @debug
+	' print "args: " + args$
+
+	argc = 0
+	index = 0
+	length = 0
+	position = 1
+	nextPosition = instr(position, args$, " ")
+
+	do while nextPosition <> 0
+		length = nextPosition - position
+		argv(index) = mid$(args$, position, length)
+		argc = argc + 1
+
+		position = nextPosition + 1
+		nextPosition = instr(position, args$, " ")
+		index = index + 1
+	loop
+
+	length = len(args$) - position + 1
+	argv(index) = mid$(args$, position, length)
+	argc = argc + 1
+end sub
+
+function fileExists(filename$)
+	shared sharedErr
+	fileExists = 0
+
+	on error goto fileExistsErrorHandler
+
+	fileHandle = freefile
+	open filename$ for input as #fileHandle
+
+	if sharedErr = 0 then
+		fileExists = 1
+		close fileHandle
+	end if
+
+	sharedErr = 0
+end sub
+
+function strReplace$(subject$, search$, replace$)
+	newSubject$ = subject$
+	position = instr(1, newSubject$, search$)
+
+	do while position <> 0
+		temp$ = mid$(newSubject$, 1, position - 1)
+		temp$ = temp$ + replace$
+		newSubject$ = temp$ + mid$(newSubject$, position + len(search$))
+
+		position = instr(position + len(replace$), newSubject$, search$)
+	loop
+
+	strReplace$ = newSubject$
+end function
+
+sub parseSourceFile(sourceFilename$, targetFilename$)
+	sourceFileHandle = freefile
+	open sourceFilename$ for input as #sourceFileHandle
+
+	' reset read position to first line
+	seek #sourceFileHandle, 1
+
+	targetFileHandle = freefile
+	open targetFilename$ for output as #targetFileHandle
+
+	line$ = ""
+	linesCount = 0
+	marker$ = "include "
+
+	do while not eof(sourceFileHandle)
+		line input #sourceFileHandle, line$
+		linesCount = linesCount + 1
+
+		' find include directive
+		position = instr(1, ltrim$(line$), marker$)
+
+		' check if the directive is the first thing of the line
+		if position = 1 then
+			' include directive found
+
+			' get the include file name
+			includeFilename$ = mid$(line$, len(marker$) + 1)
+
+			' @debug
+			' print includeFilename$
+
+			' remove double quotes on the left and on the right
+			includeFilename$ = mid$(includeFilename$, 2, len(includeFilename$) - 2)
+
+			' replace \\ with \
+			includeFilename$ = strReplace$(includeFilename$, "\\", "\")
+
+			if fileExists(includeFilename$) = 1 then
+				includeFileHandle = freefile
+				open includeFilename$ for input as #includeFileHandle
+
+				includeLine$ = ""
+				includeLinesCount = 0
+
+				do while not eof(includeFileHandle)
+					line input #includeFileHandle, includeLine$
+
+					' if the last line is empty, do not write it
+					if eof(includeFileHandle) and ltrim$(includeLine$) = "" then
+						exit do
+					end if
+
+					includeLinesCount = includeLinesCount + 1
+
+					print #targetFileHandle, includeLine$
+				loop
+
+				close includeFileHandle
+			else
+				print "warning: include file '" + includeFilename$ + "' not found"
+				print "source file '" + sourceFilename$ + "' line " + str$(linesCount)
+			end if
+		else
+			' include directive not found
+			print #targetFileHandle, line$
+		end if
+	loop
+
+	close targetFileHandle
+	close sourceFileHandle
+end sub
+
+sub getUsage(argv() as string, argc, usage$)
+	usage$ = ""
+	usage$ = usage$ + "usage:" + chr$(10)
+	usage$ = usage$ + "qb " + argv(0) + " [source file] [target file]" + chr$(10)
+	usage$ = usage$ + "" + chr$(10)
+	usage$ = usage$ + "example: " + "the source file is 'foo.b' and the target file is 'foo.bas'" + chr$(10)
+	usage$ = usage$ + "qb " + argv(0) + " foo.b foo.bas"
+end sub
+
+' prepare cli args variables
+dim argv(9) as string
+argc = 0
+
+call parseCliArgs(argv(), argc)
+
+' check if all parameters have been specified
+if argc < 3 then
+	print "error: one or more command line parameters are missing"
+	print ""
+
+	usage$ = ""
+	call getUsage(argv(), argc, usage$)
+	print usage$
+	print ""
+
+	system
+end if
+
+sourceFilename$ = argv(1)
+targetFilename$ = argv(2)
+
+' check if the source file exists
+if fileExists(sourceFilename$) = 0 then
+	print "error: source file '" + sourceFilename$ + "' not found"
+	print ""
+
+	usage$ = ""
+	call getUsage(argv(), argc, usage$)
+	print usage$
+	print ""
+
+	system
+end if
+
+' check if the target file exists
+if fileExists(targetFilename$) = 1 then
+	print "error: target file '" + targetFilename$ + "' already exists"
+	print ""
+
+	usage$ = ""
+	call getUsage(argv(), argc, usage$)
+	print usage$
+	print ""
+
+	system
+end if
+
+call parseSourceFile(sourceFilename$, targetFilename$)
+
+system
+
+fileExistsErrorHandler:
+sharedErr = err
+
+isErrorHandled = 1
+
+select case err
+	case 53:
+		' @debug
+		' print "file not found"
+	case else:
+		isErrorHandled = 0
+end select
+
+if isErrorHandled then
+	resume next
+end if
+
+' else
+goto unhandledError
+
+errorHandler:
+sharedErr = err
+sharedErl = erl
+sharedErdev = erdev
+sharedErdev$ = erdev$
+
+isDeviceError = 0
+
+' @dev
+' isErrorHandled = 1
+isErrorHandled = 0
+
+select case err
+	case 52:
+		print "bad file name or number"
+	case 53:
+		print "file not found"
+	case 55:
+		print "file already open"
+	case 64:
+		print "bad file name"
+	case 68:
+		print "device unavailable"
+		isDeviceError = 1
+	case 71:
+		print "disk not ready"
+		isDeviceError = 1
+	case 75:
+		print "path/file access error"
+	case 76:
+		print "path not found"
+	case else:
+		isErrorHandled = 0
+end select
+
+if isErrorHandled then
+	resume next
+end if
+
+unhandledError:
+print "unhandled error"
+print "err:"; err
+print "erl:"; erl
+print "erdev:"; erdev
+print "erdev$:"; erdev$
+close
+system
+
